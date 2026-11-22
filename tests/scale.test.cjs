@@ -193,6 +193,10 @@ test('alert volume is a separate in-app setting, and zero silences the chimes', 
   assert.equal(p.run('made'),0);
   p.run('setAlertVolume(100)'); p.run("beep('cue')");
   assert.equal(p.run('made'),3);
+  // Peaks sit near full scale so the top of the slider is an alert, not a whisper.
+  p.run("var peaks=[]; getAudioCtx=()=>({currentTime:1,createOscillator(){return {connect(){},frequency:{setValueAtTime(){}},start(){},stop(){}}},createGain(){return {connect(){},gain:{setValueAtTime(){},exponentialRampToValueAtTime(v){peaks.push(v)}}}},destination:{}})");
+  p.run("beep('cue'); beep('phase')");
+  assert.ok(Math.max(...p.run('peaks')) >= 0.5);
 });
 
 test('a saved alert volume survives reload and invalid values fall back to full', () => {
