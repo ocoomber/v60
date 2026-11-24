@@ -581,7 +581,7 @@
 const ROAST_TEMPS = { light:'94–96°C', medium:'92–94°C', dark:'88–91°C' };
 const ROAST_NOTES = { light:'Light roasts need higher temp to fully extract sweetness.', medium:'A balanced temperature for most single origins.', dark:'Lower temp prevents bitterness from over-extracting dark roasts.' };
 const STORAGE_KEY = 'v60-settings';
-const APP_VERSION = '2026-11-22.1';
+const APP_VERSION = '2026-11-24.1';
 const DISCOVERY_SERVICE = '72cf0001-5dc4-4a38-8f16-7b63ad328a20';
 const DISCOVERY_ADDRESS = '72cf0002-5dc4-4a38-8f16-7b63ad328a20';
 const SCALE_HOST = 'coffeescale.local';
@@ -1410,20 +1410,21 @@ function beep(type) {
     if(!audioMaster) { audioMaster = ctx.createGain(); audioMaster.connect(ctx.destination); }
     audioMaster.gain.value = level;
     // The phase nudge is two soft tones under the louder start/finish signal;
-    // the slider scales both. Peaks sit near full scale so 100% can carry over
-    // a loud phone without touching the phone's volume.
+    // the slider scales both. Square waves carry far more energy than a sine on
+    // a phone speaker, so 100% cuts through loud media without phone volume.
     const tones = type === 'phase'
-      ? { count:2, gap:0.16, freq:784, peak:0.38, length:0.06 }
-      : { count:3, gap:0.12, freq:880, peak:0.8, length:0.07 };
+      ? { count:2, gap:0.14, freq:988, peak:0.7, length:0.08 }
+      : { count:3, gap:0.11, freq:1108, peak:0.95, length:0.08 };
     for(let i = 0; i < tones.count; i++) {
       const t = ctx.currentTime + i * tones.gap;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
+      osc.type = 'square';
       osc.connect(gain); gain.connect(audioMaster);
-      osc.frequency.setValueAtTime(type === 'done' && i === 2 ? 1046 : tones.freq, t);
-      // Soft edges: a hard start and stop on a loud sine clicks.
+      osc.frequency.setValueAtTime(type === 'done' && i === tones.count-1 ? 1568 : tones.freq, t);
+      // Soft edges: a hard start and stop on a loud square wave clicks.
       gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(tones.peak, t + 0.008);
+      gain.gain.exponentialRampToValueAtTime(tones.peak, t + 0.005);
       gain.gain.exponentialRampToValueAtTime(0.001, t + tones.length);
       osc.start(t); osc.stop(t + tones.length + 0.01);
     }
