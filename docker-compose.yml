@@ -1,0 +1,9 @@
+services:
+  v60:
+    image: nginx:alpine
+    container_name: v60
+    volumes:
+      - ./index.html:/usr/share/nginx/html/index.html:ro
+    ports:
+      - "8000:80"
+    restart: unless-stopped
