@@ -581,7 +581,7 @@
 const ROAST_TEMPS = { light:'94–96°C', medium:'92–94°C', dark:'88–91°C' };
 const ROAST_NOTES = { light:'Light roasts need higher temp to fully extract sweetness.', medium:'A balanced temperature for most single origins.', dark:'Lower temp prevents bitterness from over-extracting dark roasts.' };
 const STORAGE_KEY = 'v60-settings';
-const APP_VERSION = '2026-11-24.1';
+const APP_VERSION = '2026-12-20.1';
 const DISCOVERY_SERVICE = '72cf0001-5dc4-4a38-8f16-7b63ad328a20';
 const DISCOVERY_ADDRESS = '72cf0002-5dc4-4a38-8f16-7b63ad328a20';
 const SCALE_HOST = 'coffeescale.local';
@@ -796,13 +796,23 @@ function setFindScaleBusy(busy) {
 
 async function scaleFetch(path, method='GET') {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3000);
+  let timeout;
+  // Settle even if fetch does not reject promptly on abort (seen with stalled
+  // private-IP or .local requests on Android). A hung poll must never wedge the loop.
+  const expired = new Promise((_, reject) => {
+    timeout = setTimeout(() => {
+      controller.abort();
+      reject(Object.assign(new Error('Scale request timed out.'), { name:'AbortError' }));
+    }, 3000);
+  });
   try {
-    const res = await fetch(scale.base + path, { method, mode:'cors', credentials:'omit', cache:'no-store', targetAddressSpace:'local', signal:controller.signal });
-    let data;
-    try { data = await res.json(); } catch(e) { throw new Error('Scale returned an invalid response.'); }
-    if(!res.ok || data.err) throw new Error(data.err || `Scale request failed (${res.status}).`);
-    return data;
+    return await Promise.race([(async () => {
+      const res = await fetch(scale.base + path, { method, mode:'cors', credentials:'omit', cache:'no-store', targetAddressSpace:'local', signal:controller.signal });
+      let data;
+      try { data = await res.json(); } catch(e) { throw new Error('Scale returned an invalid response.'); }
+      if(!res.ok || data.err) throw new Error(data.err || `Scale request failed (${res.status}).`);
+      return data;
+    })(), expired]);
   } finally { clearTimeout(timeout); }
 }
 
@@ -853,7 +863,7 @@ async function connectScale(address=$('scaleAddress').value.trim()) {
 }
 
 function scheduleScalePoll() {
-  clearTimeout(scale.poll);
+  clearTimeout(scale.poll); scale.poll=null;
   if(!scale.finding && (settings.brewMode==='scale' || scale.weighing) && scale.base) scale.poll=setTimeout(pollScale, scale.connected ? 200 : 2000);
 }
 
@@ -865,17 +875,30 @@ function alternateScaleAddress() {
   } else scale.base=`http://${SCALE_HOST}`;
 }
 
+function resumeScale() {
+  if(scale.command || scale.finding || scale.pending) return;
+  if(!(settings.brewMode==='scale' || scale.weighing)) return;
+  if(!scale.base) { if(scale.weighing && settings.scaleAddress) return connectScale(settings.scaleAddress); return; }
+  clearTimeout(scale.poll); scale.poll=null;
+  return pollScale();
+}
+
 async function pollScale() {
+  clearTimeout(scale.poll); scale.poll=null;
   if(scale.command || scale.finding || scale.pending) return;
   const generation=scale.generation;
-  scale.pending=(async () => {
+  const pending=(async () => {
     try {
       const data=checkScaleData(await scaleFetch('/api/weight'));
       if(generation===scale.generation) acceptScaleData(data);
     } catch(e) { if(generation===scale.generation) { scaleError(e); alternateScaleAddress(); } }
   })();
-  await scale.pending; scale.pending=null;
-  if(generation===scale.generation) scheduleScalePoll();
+  scale.pending=pending;
+  try { await pending; }
+  finally {
+    if(scale.pending===pending) scale.pending=null;
+    if(generation===scale.generation) scheduleScalePoll();
+  }
 }
 
 async function scaleCommand(path) {
@@ -1777,10 +1800,20 @@ try {
   }
 } catch(e) {}
 
-// Catch the timer up immediately when the app regains focus mid-brew.
+// Catch the timer up immediately when the app regains focus mid-brew, and
+// restart a poll that was suspended while the tab was hidden or offline.
 document.addEventListener('visibilitychange', () => {
-  if(document.visibilityState === 'visible' && started && !paused && !finished) tick();
+  if(document.visibilityState !== 'visible') return;
+  if(started && !paused && !finished) tick();
+  resumeScale();
 });
+if(window.addEventListener) window.addEventListener('online', resumeScale);
+// Self-heal the scale poll chain if a timer is ever dropped.
+setInterval(() => {
+  if(scale.command || scale.finding || scale.pending) return;
+  if(!(settings.brewMode==='scale' || scale.weighing) || !scale.base) return;
+  if(scale.poll === null) scheduleScalePoll();
+}, 5000);
 
 // Escape closes the confirm dialog.
 document.addEventListener('keydown', e => {

@@ -421,6 +421,29 @@ test('a hung poll aborts, clears its busy guard and allows a later reading', asy
   assert.equal(p.run('scale.data.g'),12);
 });
 
+test('a fetch that ignores abort still times out and releases the poll loop', async () => {
+  let calls=0;
+  const p=app(async ()=>{
+    if(++calls===1) return new Promise(()=>{});
+    return response(reading({g:12}));
+  });await scaleBrew(p);
+  const poll=p.run('pollScale()');
+  p.timeout(3000);await poll;
+  assert.equal(p.run('scale.pending'),null);assert.equal(p.run('scale.connected'),false);
+  await p.run('pollScale()');assert.equal(p.run('scale.connected'),true);
+  assert.equal(p.run('scale.data.g'),12);
+});
+
+test('returning to the app resumes a dropped scale poll', async () => {
+  let calls=0;
+  const p=app(async ()=>{calls++;return response(reading({g:7}));});
+  p.run("settings.brewMode='scale';settings.scaleAddress='10.24.3.87';scale.weighing=true;scale.base='http://10.24.3.87';scale.connected=false");
+  await p.run('resumeScale()');
+  assert.equal(calls,1);
+  assert.equal(p.run('scale.connected'),true);
+  assert.equal(p.run('scale.data.g'),7);
+});
+
 test('switching to manual discards an in-flight scale response', async () => {
   let resolve;
   const p=app(()=>new Promise(r=>{resolve=r;}));await scaleBrew(p);
